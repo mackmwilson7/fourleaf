@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-A947rSmHOEX1Su/dW99XUAm0GVT17xQk9yAQp54/I54='; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src data:; connect-src 'self' https: http://localhost:*; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-GOzMFS+FqZw9+ZIuarvWHYSTmIj/LHbtztjY5Z3XfdA='; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src data:; connect-src 'self' https: http://localhost:*; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#150910">
@@ -110,6 +110,7 @@ nav b{display:inline-grid;place-items:center;background:var(--l1);color:#fff;min
 .pricer::after{content:"";position:absolute;right:17px;top:15px;width:7px;height:7px;border:solid var(--ink);border-width:0 2px 2px 0;transform:rotate(45deg);pointer-events:none}
 .filters{gap:4px 20px}
 .shift{display:grid;grid-template-columns:minmax(0,1fr) 104px 104px;gap:8px;align-items:center;padding:5px 0}.shift input[type=time]{padding:9px 8px;min-height:46px}.shift input[type=time]::-webkit-calendar-picker-indicator{display:none}.shift input[type=time]{text-align:center}.shift input:disabled{opacity:.3}
+.hols summary{cursor:pointer;color:var(--soft);text-decoration:underline;text-underline-offset:4px;min-height:32px}.hols .check{padding:7px 0;font-weight:500}.hols small{display:block;font-weight:450}
 h3.sub{margin:26px 0 4px}h3.sub+p{margin-bottom:12px}
 .seg.wide{display:flex}.seg.wide button{flex:1}.hint{margin:8px 4px 0}
 .tix{display:grid;grid-template-columns:92px 1fr;gap:15px;padding:13px 0;border-top:1px solid var(--line)}
@@ -574,7 +575,7 @@ function youTab() {
     : `<p>This browser can't do notifications. Chrome on Android, or Safari from an iPhone home screen, can.</p>`;
   return `<h1 class="title">${esc(me.name)}</h1><div class="narrow">
   <section class="set"><h2>Your group</h2><ul class="list">${S.members.map((m, i) => `<li><span class="person"><i style="--c:${COL[i]}">${esc(m.name[0].toUpperCase())}</i><span>${esc(m.name)}${m.id === S.me ? " (you)" : ""}<small class="soft">${m.google === "ok" ? "Google Calendar connected" : m.google === "expired" ? "Needs to reconnect Google" : m.ready ? "Adds times by hand" : "Hasn't added times yet"}</small></span></span>${S.me === 1 && m.id !== 1 && !DEMO ? `<button class="link small" data-act="unfriend" data-v="${m.id}" aria-label="Remove ${esc(m.name)}">Remove</button>` : ""}</li>`).join("")}</ul><div class="row"><button class="btn" data-act="invite">Invite friends</button></div></section>
-  <section class="set"><h2>Work hours</h2>${S.mine.some(isWork) ? `<ul class="list">${workLines().map((l) => `<li><div><b>${l.days}</b><div class="small soft">${l.hours}, every week</div></div></li>`).join("")}</ul><button class="btn alt" data-act="work">Change work hours</button>` : `<p>Set your usual week once, and it repeats. The others see that you're busy, not that it's work.</p><button class="btn" data-act="work">Add work hours</button>`}</section>
+  <section class="set"><h2>Work hours</h2>${S.mine.some(isWork) ? `<ul class="list">${workLines().map((l) => `<li><div><b>${l.days}</b><div class="small soft">${l.hours}, every week</div></div></li>`).join("")}</ul>${workCodes() ? `<p>Holidays stay free. ${(() => { const n = daysOff(workCodes(), today(), dayN(200)).find((o) => dateOf(o.k).getDay() % 6 && o.k > today()); return n ? `Next: ${esc(n.name.replace(" (Massachusetts)", ""))}, ${fmt(dateOf(n.k), { weekday: "short", month: "short", day: "numeric" })}.` : ""; })()}</p>` : ""}<button class="btn alt" data-act="work">Change work hours</button>` : `<p>Set your usual week once, and it repeats. The others see that you're busy, not that it's work.</p><button class="btn" data-act="work">Add work hours</button>`}</section>
   <section class="set"><h2>Times you're busy</h2><p>For anything that isn't in Google Calendar. The others see that you're busy, not what it's called.</p>${mine ? `<ul class="list">${mine}</ul>` : ""}<div class="row"><button class="btn" data-act="busy">Add a busy time</button>${me.ready ? "" : `<button class="btn alt" data-act="ready">I'm free, nothing to add</button>`}</div></section>
   <section class="set"><h2>Google Calendar</h2>${gbox}</section>
   <section class="set"><h2>Notifications</h2>${nbox}</section>
@@ -698,25 +699,69 @@ async function cities(q) {
 }
 /* Work hours are ordinary weekly busy times that share one label, so they show up and repeat like any other. */
 const WEEK = [1, 2, 3, 4, 5, 6, 0], DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const isWork = (m) => m.weekly && m.label.trim().toLowerCase() === "work";
+const isWork = (m) => m.weekly && /^work( #[A-Z]*)?$/i.test(m.label.trim());
+/* Holidays are remembered as letters after the label ("Work #NMW"), which only the owner's own app ever sees.
+   The repeating shift is then saved in pieces that step over each day off. */
+const nth = (y, mo, wd, n) => { const d = new Date(y, mo, 1); d.setDate(1 + (wd - d.getDay() + 7) % 7 + (n - 1) * 7); return d; };
+const HOLIDAYS = [["N", "New Year's Day", (y) => new Date(y, 0, 1)], ["M", "Martin Luther King Jr. Day", (y) => nth(y, 0, 1, 3)], ["W", "Presidents' Day", (y) => nth(y, 1, 1, 3)], ["P", "Patriots' Day (Massachusetts)", (y) => nth(y, 3, 1, 3)],
+  ["D", "Memorial Day", (y) => { const d = new Date(y, 5, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d; }], ["J", "Juneteenth", (y) => new Date(y, 5, 19)], ["I", "Independence Day", (y) => new Date(y, 6, 4)], ["L", "Labor Day", (y) => nth(y, 8, 1, 1)],
+  ["C", "Columbus / Indigenous Peoples' Day", (y) => nth(y, 9, 1, 2)], ["V", "Veterans Day", (y) => new Date(y, 10, 11)], ["T", "Thanksgiving", (y) => nth(y, 10, 4, 4)], ["X", "Christmas Day", (y) => new Date(y, 11, 25)]];
+const shift = (k, n) => { const d = dateOf(k); d.setDate(d.getDate() + n); return keyOf(d); };
+/** Every day off in a range, including the weekday a weekend holiday moves to. "S" means Saturday holidays give you the Friday. */
+function daysOff(codes, from, to) {
+  const out = [];
+  for (let y = +from.slice(0, 4); y <= +to.slice(0, 4) + 1; y++) for (const [c, name, on] of HOLIDAYS) {
+    if (!codes.includes(c)) continue;
+    const d = on(y), k = keyOf(d); out.push({ k, name });
+    if (d.getDay() === 0) out.push({ k: shift(k, 1), name: name + " (observed)" });
+    if (d.getDay() === 6 && codes.includes("S")) out.push({ k: shift(k, -1), name: name + " (observed)" });
+  }
+  return out.filter((o) => o.k >= from && o.k <= to).sort((a, b) => a.k < b.k ? -1 : 1);
+}
+const EVERY = HOLIDAYS.map((h) => h[0]).join("") + "S";
+const workCodes = () => S.mine.filter(isWork)[0]?.label.split("#")[1] || "";
+/** Replaces the whole work week. shifts: [{ d: weekday, s, e }] */
+async function saveWork(shifts, codes) {
+  const old = S.mine.filter(isWork), t = today(), off = daysOff(codes, t, shift(t, 400)), rows = [];
+  for (const { d, s, e } of shifts) {
+    let from = shift(t, (d - dateOf(t).getDay() + 7) % 7);
+    for (const { k } of off) { if (dateOf(k).getDay() !== d || k < from) continue; if (k > from) rows.push({ date: from, until: shift(k, -7), start: s, end: e }); from = shift(k, 7); }
+    rows.push({ date: from, until: "", start: s, end: e });
+  }
+  try {
+    await Promise.all(rows.map((x) => api("busy_add", { ...x, label: "Work" + (codes ? " #" + codes : ""), allDay: false, weekly: true, tz: TZ })));
+    await Promise.all(old.map((m) => api("busy_delete", { id: m.id }))); // the new week is in before the old one goes
+  } catch (e) { await refresh().catch(() => {}); throw e; }
+}
+/** Keeps upcoming holidays free as time passes, without anyone having to save again. */
+async function tendWork() {
+  const codes = workCodes(); if (!codes) return;
+  const t = today(), hit = daysOff(codes, t, shift(t, 200)).some(({ k }) => S.mine.some((m) => isWork(m) && m.date <= k && (!m.until || m.until >= k) && dateOf(m.date).getDay() === dateOf(k).getDay()));
+  if (!hit) return;
+  const shifts = []; for (const d of WEEK) for (const m of workOn(d)) if (m.start && !shifts.some((x) => x.d === d && x.s === m.start && x.e === m.end)) shifts.push({ d, s: m.start, e: m.end });
+  await saveWork(shifts, codes); await refresh();
+}
 const workOn = (d) => S.mine.filter((m) => isWork(m) && dateOf(m.date).getDay() === d);
 const hoursOf = (m) => m.start ? `${clock(at(m.date, m.start))} to ${clock(at(m.date, m.end))}` : "All day";
 function workLines() {
   const out = [];
-  WEEK.forEach((d, i) => { const h = workOn(d).map(hoursOf).join(" and "), last = out.at(-1); if (!h) return; if (last && last.hours === h && last.to === i - 1) last.to = i; else out.push({ from: i, to: i, hours: h }); });
+  WEEK.forEach((d, i) => { const h = [...new Set(workOn(d).map(hoursOf))].join(" and "), last = out.at(-1); if (!h) return; if (last && last.hours === h && last.to === i - 1) last.to = i; else out.push({ from: i, to: i, hours: h }); });
   return out.map((l) => ({ hours: l.hours, days: DAYS[WEEK[l.from]] + (l.to > l.from ? (l.to === l.from + 1 ? " and " : " to ") + DAYS[WEEK[l.to]] : "") }));
 }
 function workForm() {
-  const old = S.mine.filter(isWork), row = (d) => { const m = workOn(d)[0], on = old.length ? !!m : d >= 1 && d <= 5; return `<div class="shift"><label class="check"><input type="checkbox" name="on${d}" ${on ? "checked" : ""}>${DAYS[d]}</label><input type="time" name="s${d}" value="${m?.start || "09:00"}" aria-label="${DAYS[d]} start"><input type="time" name="e${d}" value="${m?.end || "17:00"}" aria-label="${DAYS[d]} end"></div>`; };
-  ask(`<h2>Work hours</h2><p>Tick the days you work. These repeat every week until you change them.</p><div>${WEEK.map(row).join("")}</div><button class="link" type="button" data-same>Use the first day's hours for every day</button>${buttons("Save work hours")}`, async (d) => {
+  const old = S.mine.filter(isWork), codes = old.length ? workCodes() : EVERY, any = !!codes, t = today();
+  const next = (c) => { const o = daysOff(c, t, shift(t, 400)).find((x) => dateOf(x.k).getDay() % 6) || daysOff(c, t, shift(t, 400))[0]; return o ? fmt(dateOf(o.k), { weekday: "short", month: "short", day: "numeric" }) : ""; };
+  const row = (d) => { const m = workOn(d)[0], on = old.length ? !!m : d >= 1 && d <= 5; return `<div class="shift"><label class="check"><input type="checkbox" name="on${d}" ${on ? "checked" : ""}>${DAYS[d]}</label><input type="time" name="s${d}" value="${m?.start || "09:00"}" aria-label="${DAYS[d]} start"><input type="time" name="e${d}" value="${m?.end || "17:00"}" aria-label="${DAYS[d]} end"></div>`; };
+  ask(`<h2>Work hours</h2><p>Tick the days you work. These repeat every week until you change them.</p><div>${WEEK.map(row).join("")}</div><button class="link" type="button" data-same>Use the first day's hours for every day</button>
+    <label class="check"><input type="checkbox" name="hol" ${any ? "checked" : ""}>Keep holidays free</label>
+    <details class="hols"><summary>Choose which holidays</summary>${HOLIDAYS.map(([c, n]) => `<label class="check"><input type="checkbox" name="h${c}" ${!any || codes.includes(c) ? "checked" : ""}><span>${esc(n)}<small class="soft">${next(c + "S")}</small></span></label>`).join("")}
+    <label class="check"><input type="checkbox" name="hS" ${!any || codes.includes("S") ? "checked" : ""}><span>Friday off when a holiday lands on a Saturday<small class="soft">Federal offices do this. Massachusetts state offices don't.</small></span></label></details>${buttons("Save work hours")}`, async (d) => {
     const days = WEEK.filter((k) => d["on" + k]);
     for (const k of days) if (!d["s" + k] || !d["e" + k] || d["s" + k] === d["e" + k]) throw new Error(`Check the hours for ${DAYS[k]}.`);
-    const now = dateOf(today());
-    for (const k of days) await api("busy_add", { label: "Work", date: keyOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() + (k - now.getDay() + 7) % 7)), start: d["s" + k], end: d["e" + k], allDay: false, weekly: true, until: "", tz: TZ });
-    for (const m of old) await api("busy_delete", { id: m.id }); // the new week is in before the old one goes
+    await saveWork(days.map((k) => ({ d: k, s: d["s" + k], e: d["e" + k] })), d.hol ? [...EVERY].filter((c) => d["h" + c]).join("") : "");
     dlg.close(); await refresh(); toast(days.length ? "Work hours saved" : "Work hours cleared");
   });
-  const f = $("form", dlg), dim = () => WEEK.forEach((k) => { f["s" + k].disabled = f["e" + k].disabled = !f["on" + k].checked; });
+  const f = $("form", dlg), dim = () => WEEK.forEach((k) => { f["s" + k].disabled = f["e" + k].disabled = !f["on" + k].checked; $(".hols", f).style.display = f.hol.checked ? "" : "none"; });
   f.addEventListener("change", dim); dim();
   $("[data-same]", f).onclick = () => { const a = WEEK.find((k) => f["on" + k].checked); if (a == null) return; WEEK.forEach((k) => { f["s" + k].value = f["s" + a].value; f["e" + k].value = f["e" + a].value; }); };
 }
@@ -879,6 +924,7 @@ function start() {
   restoreHere(); raw = JSON.stringify(S); render(); clearInterval(timer);
   timer = setInterval(() => { if (!document.hidden) quietly(); }, DEMO ? 1500 : 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { for (const [k, f] of found) if (!f.at || Date.now() - f.at > 6 * H) found.delete(k); quietly(); } });
+  if (!DEMO && !offline) tendWork().catch(() => {});
   if (!DEMO && canPush()) navigator.serviceWorker.ready.then(async (r) => { const s = await r.pushManager.getSubscription(); if (s && Notification.permission === "granted") { await api("push_on", { sub: s.toJSON() }); pushOn = true; render(); } }).catch(() => {});
 }
 window.addEventListener("fourleaf-demo", (e) => { quietly(); toast(e.detail.title, e.detail.body); });

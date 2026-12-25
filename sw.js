@@ -1,5 +1,5 @@
 // Shows notifications, and keeps a copy of the app so it opens without signal.
-const CACHE = "fourleaf-9";
+const CACHE = "fourleaf-10";
 const FILES = ["./", "index.html", "icon-192.png"];
 self.addEventListener("install", (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); });
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith("fourleaf-") && x !== CACHE).map((x) => caches.delete(x)))).then(() => clients.claim())));
