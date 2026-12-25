@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-PVQgejURlSe20RAQuAW9YI5L+gC+69aqaZZ5hKjByS8='; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src data:; connect-src 'self' https: http://localhost:*; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-A947rSmHOEX1Su/dW99XUAm0GVT17xQk9yAQp54/I54='; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src data:; connect-src 'self' https: http://localhost:*; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#150910">
@@ -108,6 +108,8 @@ nav b{display:inline-grid;place-items:center;background:var(--l1);color:#fff;min
 .pricer{display:inline-flex;align-items:center;gap:10px;margin:0 0 14px;position:relative}
 .pricer select{width:auto;min-height:40px;padding:7px 38px 7px 15px;border-radius:99px;font-weight:550;font-size:16px}
 .pricer::after{content:"";position:absolute;right:17px;top:15px;width:7px;height:7px;border:solid var(--ink);border-width:0 2px 2px 0;transform:rotate(45deg);pointer-events:none}
+.filters{gap:4px 20px}
+.shift{display:grid;grid-template-columns:minmax(0,1fr) 104px 104px;gap:8px;align-items:center;padding:5px 0}.shift input[type=time]{padding:9px 8px;min-height:46px}.shift input[type=time]::-webkit-calendar-picker-indicator{display:none}.shift input[type=time]{text-align:center}.shift input:disabled{opacity:.3}
 h3.sub{margin:26px 0 4px}h3.sub+p{margin-bottom:12px}
 .seg.wide{display:flex}.seg.wide button{flex:1}.hint{margin:8px 4px 0}
 .tix{display:grid;grid-template-columns:92px 1fr;gap:15px;padding:13px 0;border-top:1px solid var(--line)}
@@ -304,7 +306,7 @@ const list = (a) => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " an
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 let S = null, key = null, raw = "", offline = false;
-const ui = { tab: "calendar", lens: store.get("lens") in LENS ? store.get("lens") : "evening", month: null, day: null, kind: "all", price: +(store.get("price") ?? -1), foodPrice: +(store.get("foodPrice") ?? -1), fits: false, area: null, popped: new Set(), times: new Map() };
+const ui = { hood: store.get("hood") || "", tab: "calendar", lens: store.get("lens") in LENS ? store.get("lens") : "evening", month: null, day: null, kind: "all", price: +(store.get("price") ?? -1), foodPrice: +(store.get("foodPrice") ?? -1), fits: false, area: null, popped: new Set(), times: new Map() };
 const found = new Map(); // what's on, by day and place
 
 let demo;
@@ -430,6 +432,22 @@ function dayPanel(k) {
 }
 
 const eveningOpen = (k) => S.members.every((m) => m.ready) && gaps(S.members.map((m) => m.id), when(k, 17), when(k, 23.5)).length > 0;
+/* Neighborhoods for the Dinner list. Only Boston has them for now. */
+const HOODS = ["Back Bay", "Beacon Hill", "North End", "Seaport", "South End", "Fenway", "Downtown", "Chinatown", "South Boston", "East Boston", "Charlestown", "Allston", "Brighton", "Jamaica Plain", "Dorchester", "Cambridge", "Somerville", "Brookline"];
+const hoodsHere = () => /^(greater )?(boston|cambridge|somerville|brookline)\b.*(massachusetts|\bMA\b)/i.test(area().city) || /^boston$/i.test(area().city) ? HOODS : [];
+const hoodCity = (h) => /^(Cambridge|Somerville|Brookline)$/.test(h) ? `${h}, Massachusetts` : `${h}, Boston, Massachusetts`;
+const hood = () => ui.kind === "food" && hoodsHere().includes(ui.hood) ? ui.hood : "";
+const eats = new Map(); // restaurants by neighborhood, kept on this device for two weeks to save searches
+async function loadEats(h) {
+  try { const c = JSON.parse(store.get("eats." + h)); if (c && Date.now() - c.at < 14 * 24 * H) { eats.set(h, { food: c.food }); return; } } catch {}
+  eats.set(h, { busy: true });
+  try {
+    const r = await api("discover", { date: today().slice(0, 7) + "-28", city: hoodCity(h), lat: area().lat, lon: area().lon, cc: "US" });
+    if (!r.food.length && r.down.includes("restaurants")) throw new Error("Couldn't get restaurants for that area just now. Try again in a bit.");
+    eats.set(h, { food: r.food }); if (r.food.length) store.set("eats." + h, JSON.stringify({ at: Date.now(), food: r.food }));
+  } catch (e) { eats.set(h, { error: e.message }); }
+  render();
+}
 const area = () => ui.area || S.crew;
 const spot = (k) => k + "|" + area().city;
 function whatsOn(k) {
@@ -438,14 +456,15 @@ function whatsOn(k) {
   if (!f) { load(k); return head + `<p class="soft">Looking around ${esc(area().city)}…</p>`; }
   if (f.busy) return head + `<p class="soft">Looking around ${esc(area().city)}…</p>`;
   if (f.error) return head + `<p>${esc(f.error)}</p><button class="btn sm" data-act="retry" style="margin-top:10px">Try again</button>`;
+  if (hood() && !eats.has(hood())) loadEats(hood());
   const open = S.members.every((m) => m.ready) ? gaps(S.members.map((m) => m.id), when(k, 8), when(k, 24)) : [];
   const fits = (e) => { if (!e.time) return false; const [h, m] = e.time.split(":").map(Number), t = when(k, h + m / 60); return open.some(([s, x]) => t >= s && t + 1.5 * H <= x); };
-  let items = ui.kind === "movies" ? f.movies : ui.kind === "food" ? f.food : f.events.filter((e) => ui.kind === "all" || e.kind === ui.kind);
+  let items = ui.kind === "movies" ? f.movies : ui.kind === "food" ? (hood() ? eats.get(hood())?.food || [] : f.food) : f.events.filter((e) => ui.kind === "all" || e.kind === ui.kind);
   const plain = ui.kind === "food" || ui.kind === "movies";
   if (!plain) { if (ui.fits) items = items.filter(fits); }
   const chip = (act, v, n, on) => `<button data-act="${act}" data-v="${v}" aria-pressed="${on}">${n}</button>`;
   const chips = `<div class="chips">${[["all", "All events"], ["food", "Dinner"], ["movies", "Movies"], ["music", "Music"], ["shows", "Shows"], ["sports", "Sports"], ["other", "Other"]].map(([v, n]) => chip("kind", v, n, ui.kind === v)).join("")}${!plain ? (open.length ? chip("fits", "1", "We can all go", ui.fits) : "") : ""}</div>`;
-  const dinner = when(k, 19), tables = ui.kind === "food" ? `<p style="margin-bottom:12px">Search live tables for ${S.members.length} at 7pm: <a class="link" href="${esc(openTable("", dinner))}" target="_blank" rel="noopener">OpenTable</a> or <a class="link" href="${esc(google(`resy ${area().city} restaurants table for ${S.members.length} ${fmt(dinner, { month: "long", day: "numeric" })}`))}" target="_blank" rel="noopener">Resy</a>.</p>` : "";
+  const dinner = when(k, 19), tables = ui.kind === "food" ? `<p style="margin-bottom:12px">Search live tables for ${S.members.length} at 7pm: <a class="link" href="${esc(openTable(hood() ? hood() + (hoodCity(hood()).includes("Boston,") ? " Boston" : " MA") : "", dinner))}" target="_blank" rel="noopener">OpenTable</a> or <a class="link" href="${esc(google(`resy ${hood() ? hoodCity(hood()) : area().city} restaurants table for ${S.members.length} ${fmt(dinner, { month: "long", day: "numeric" })}`))}" target="_blank" rel="noopener">Resy</a>.</p>` : "";
   const film = (m) => {
     const t = ui.times.get(k + m.id), good = (c) => { const s = at(k, c); return open.some(([a, b]) => s >= a && s + 2 * H <= b + H / 4); };
     const box = !t ? "" : t.busy ? `<p class="small soft times">Finding showtimes…</p>` : t.error ? `<p class="small times">${esc(t.error)}</p>`
@@ -454,7 +473,8 @@ function whatsOn(k) {
     return `<article class="tix film"><div class="art look-late">${m.img ? `<img src="${esc(safe(m.img))}" alt="" loading="lazy">` : ""}<span class="t">${m.rating ? m.rating.toFixed(1) + "<small>out of 10</small>" : "Film"}</span></div><div><h4>${esc(m.title)}</h4><p class="small soft">${m.img && m.rating ? `${m.rating.toFixed(1)} out of 10. ` : ""}${esc(m.about)}</p>
     <div class="row"><button class="btn sm" data-act="times" data-v="${esc(m.id)}" aria-expanded="${!!t}">${t ? "Hide showtimes" : "Showtimes"}</button><a class="link small" href="${esc(bookLink(m))}" target="_blank" rel="noopener">Tickets</a></div>${box}</div></article>`;
   };
-  const isFood = ui.kind === "food", max = isFood ? ui.foodPrice : ui.price, costOf = isFood ? level : cost;
+  const src0 = S.sources, isFood = ui.kind === "food", max = isFood ? ui.foodPrice : ui.price, costOf = isFood ? level : cost;
+  const areas = isFood && src0.local && hoodsHere().length ? `<label class="pricer"><span>Area</span><select data-act="none" data-price="hood"><option value="">All of Boston</option>${HOODS.map((h) => `<option ${h === ui.hood ? "selected" : ""}>${h}</option>`).join("")}</select></label>` : "";
   const pricer = ui.kind === "movies" ? "" : `<label class="pricer"><span>Price</span><select data-act="none" data-price="${isFood ? "foodPrice" : "price"}">${(isFood ? [[-1, "Any"], [1, "$"], [2, "$$ or less"], [3, "$$$ or less"]] : [[-1, "Any"], [0, "Free"], [25, "$25 or less"], [50, "$50 or less"], [100, "$100 or less"]]).map(([v, n]) => `<option value="${v}" ${v === max ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
   let unlisted = [];
   if (pricer && max >= 0) { unlisted = items.filter((e) => costOf(e) == null); items = items.filter((e) => costOf(e) != null && costOf(e) <= max); }
@@ -468,7 +488,7 @@ function whatsOn(k) {
   }
   const src = S.sources, off = !src.tickets && !src.local;
   const none = ui.kind === "movies" ? (src.movies ? "No movies listed for this day yet." : `Movie listings need the free TMDB key. Until then, <a class="link" href="https://www.fandango.com/movies-in-theaters" target="_blank" rel="noopener">see what's playing on Fandango</a>.`) : off ? "Event listings aren't switched on yet. The setup guide covers it, and it's free." : ui.kind === "food" && !src.local ? "Restaurant picks need the optional SerpApi key. The links above work without it." : ui.fits || (pricer && max >= 0) ? "Nothing matches those filters. Try a higher price, or turn one off." : "Nothing listed for this one. Try another type, or a bigger city nearby.";
-  return head + chips + pricer + tables + (rows || `<p class="soft">${none}</p>`) + (f.down.length ? `<p class="small soft">Couldn't reach ${esc(list(f.down))} just now, so some things may be missing.</p>` : "");
+  return head + chips + `<div class="row filters">${areas}${pricer}</div>` + tables + (rows || (hood() && eats.get(hood())?.busy ? `<p class="soft">Finding places in ${hood()}…</p>` : `<p class="soft">${esc(hood() && eats.get(hood())?.error || "") || none}</p>`)) + (f.down.length ? `<p class="small soft">Couldn't reach ${esc(list(f.down))} just now, so some things may be missing.</p>` : "");
 }
 /** Lowest listed ticket price, or null when the listing doesn't say. */
 const cost = (e) => { if (e.free) return 0; const m = String(e.price || "").replace(/,/g, "").match(/\d+(\.\d+)?/); return m ? +m[0] : null; };
@@ -546,7 +566,7 @@ function youTab() {
   const gbox = g === "ok" ? `<p>Connected.${me.synced ? ` Last checked ${fmt(me.synced, { weekday: "short", hour: "numeric", minute: "2-digit" })}.` : ""} Only busy and free times come across.</p><div class="row"><button class="btn sm" data-act="sync">Check again now</button><button class="link" data-act="gstop">Disconnect</button></div>`
     : `<p>${g === "expired" ? "<b>Google signed this app out, so your times may be out of date.</b> Connect again to fix it." : "Fills in when you're busy. The app asks Google only for busy and free times, so it never receives event names, places or guests."}</p><button class="btn" data-act="gstart">${g === "expired" ? "Connect again" : "Connect Google Calendar"}</button>`;
   const rep = (m) => m.weekly ? `Every ${fmt(dateOf(m.date), { weekday: "long" })}${m.until ? ` until ${fmt(dateOf(m.until), { month: "short", day: "numeric" })}` : ""}` : fmt(dateOf(m.date), { weekday: "short", month: "short", day: "numeric" }) + (m.until && m.until !== m.date ? ` to ${fmt(dateOf(m.until), { month: "short", day: "numeric" })}` : "");
-  const mine = S.mine.map((m) => `<li><div><b>${esc(m.label || "Busy")}</b><div class="small soft">${rep(m)}, ${m.start ? `${clock(at(m.date, m.start))} to ${clock(at(m.date, m.end))}` : "all day"}</div></div><button class="link small" data-act="busydel" data-v="${m.id}" aria-label="Remove ${esc(m.label || "busy time")}">Remove</button></li>`).join("");
+  const mine = S.mine.filter((m) => !isWork(m)).map((m) => `<li><div><b>${esc(m.label || "Busy")}</b><div class="small soft">${rep(m)}, ${m.start ? `${clock(at(m.date, m.start))} to ${clock(at(m.date, m.end))}` : "all day"}</div></div><button class="link small" data-act="busydel" data-v="${m.id}" aria-label="Remove ${esc(m.label || "busy time")}">Remove</button></li>`).join("");
   const nbox = DEMO ? `<p>In the real app, suggestions and answers arrive on your phone, even when the app is closed.</p>`
     : pushOn ? `<p>On for this device.</p><button class="link" data-act="pushoff">Turn off</button>`
     : iPhone && !standalone() ? `<p>On iPhone, add Fourleaf to your home screen first: tap the share button in Safari, then “Add to Home Screen”. Open it from there and enter your key once.</p><button class="btn alt" data-act="copykey">Copy my key</button>`
@@ -554,6 +574,7 @@ function youTab() {
     : `<p>This browser can't do notifications. Chrome on Android, or Safari from an iPhone home screen, can.</p>`;
   return `<h1 class="title">${esc(me.name)}</h1><div class="narrow">
   <section class="set"><h2>Your group</h2><ul class="list">${S.members.map((m, i) => `<li><span class="person"><i style="--c:${COL[i]}">${esc(m.name[0].toUpperCase())}</i><span>${esc(m.name)}${m.id === S.me ? " (you)" : ""}<small class="soft">${m.google === "ok" ? "Google Calendar connected" : m.google === "expired" ? "Needs to reconnect Google" : m.ready ? "Adds times by hand" : "Hasn't added times yet"}</small></span></span>${S.me === 1 && m.id !== 1 && !DEMO ? `<button class="link small" data-act="unfriend" data-v="${m.id}" aria-label="Remove ${esc(m.name)}">Remove</button>` : ""}</li>`).join("")}</ul><div class="row"><button class="btn" data-act="invite">Invite friends</button></div></section>
+  <section class="set"><h2>Work hours</h2>${S.mine.some(isWork) ? `<ul class="list">${workLines().map((l) => `<li><div><b>${l.days}</b><div class="small soft">${l.hours}, every week</div></div></li>`).join("")}</ul><button class="btn alt" data-act="work">Change work hours</button>` : `<p>Set your usual week once, and it repeats. The others see that you're busy, not that it's work.</p><button class="btn" data-act="work">Add work hours</button>`}</section>
   <section class="set"><h2>Times you're busy</h2><p>For anything that isn't in Google Calendar. The others see that you're busy, not what it's called.</p>${mine ? `<ul class="list">${mine}</ul>` : ""}<div class="row"><button class="btn" data-act="busy">Add a busy time</button>${me.ready ? "" : `<button class="btn alt" data-act="ready">I'm free, nothing to add</button>`}</div></section>
   <section class="set"><h2>Google Calendar</h2>${gbox}</section>
   <section class="set"><h2>Notifications</h2>${nbox}</section>
@@ -675,19 +696,47 @@ async function cities(q) {
   if (!j.results?.length) throw new Error("No city by that name. Check the spelling.");
   return j.results.map((r) => ({ city: [r.name, r.admin1 !== r.name && r.admin1, r.country_code !== "US" && r.country].filter(Boolean).join(", "), lat: r.latitude, lon: r.longitude, cc: r.country_code, tz: r.timezone }));
 }
+/* Work hours are ordinary weekly busy times that share one label, so they show up and repeat like any other. */
+const WEEK = [1, 2, 3, 4, 5, 6, 0], DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const isWork = (m) => m.weekly && m.label.trim().toLowerCase() === "work";
+const workOn = (d) => S.mine.filter((m) => isWork(m) && dateOf(m.date).getDay() === d);
+const hoursOf = (m) => m.start ? `${clock(at(m.date, m.start))} to ${clock(at(m.date, m.end))}` : "All day";
+function workLines() {
+  const out = [];
+  WEEK.forEach((d, i) => { const h = workOn(d).map(hoursOf).join(" and "), last = out.at(-1); if (!h) return; if (last && last.hours === h && last.to === i - 1) last.to = i; else out.push({ from: i, to: i, hours: h }); });
+  return out.map((l) => ({ hours: l.hours, days: DAYS[WEEK[l.from]] + (l.to > l.from ? (l.to === l.from + 1 ? " and " : " to ") + DAYS[WEEK[l.to]] : "") }));
+}
+function workForm() {
+  const old = S.mine.filter(isWork), row = (d) => { const m = workOn(d)[0], on = old.length ? !!m : d >= 1 && d <= 5; return `<div class="shift"><label class="check"><input type="checkbox" name="on${d}" ${on ? "checked" : ""}>${DAYS[d]}</label><input type="time" name="s${d}" value="${m?.start || "09:00"}" aria-label="${DAYS[d]} start"><input type="time" name="e${d}" value="${m?.end || "17:00"}" aria-label="${DAYS[d]} end"></div>`; };
+  ask(`<h2>Work hours</h2><p>Tick the days you work. These repeat every week until you change them.</p><div>${WEEK.map(row).join("")}</div><button class="link" type="button" data-same>Use the first day's hours for every day</button>${buttons("Save work hours")}`, async (d) => {
+    const days = WEEK.filter((k) => d["on" + k]);
+    for (const k of days) if (!d["s" + k] || !d["e" + k] || d["s" + k] === d["e" + k]) throw new Error(`Check the hours for ${DAYS[k]}.`);
+    const now = dateOf(today());
+    for (const k of days) await api("busy_add", { label: "Work", date: keyOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() + (k - now.getDay() + 7) % 7)), start: d["s" + k], end: d["e" + k], allDay: false, weekly: true, until: "", tz: TZ });
+    for (const m of old) await api("busy_delete", { id: m.id }); // the new week is in before the old one goes
+    dlg.close(); await refresh(); toast(days.length ? "Work hours saved" : "Work hours cleared");
+  });
+  const f = $("form", dlg), dim = () => WEEK.forEach((k) => { f["s" + k].disabled = f["e" + k].disabled = !f["on" + k].checked; });
+  f.addEventListener("change", dim); dim();
+  $("[data-same]", f).onclick = () => { const a = WEEK.find((k) => f["on" + k].checked); if (a == null) return; WEEK.forEach((k) => { f["s" + k].value = f["s" + a].value; f["e" + k].value = f["e" + a].value; }); };
+}
 function busyForm() {
   ask(`<h2>Add a busy time</h2><label>What is it?<input name="label" maxlength="80" placeholder="Only you see this" autocomplete="off"></label>
     <label>Day<input type="date" name="date" value="${ui.day || today()}" min="${today()}"></label>
     <label class="check"><input type="checkbox" name="allDay">All day</label>
     <div class="two times"><label>From<input type="time" name="start" value="18:00"></label><label>To<input type="time" name="end" value="20:00"></label></div>
     <label class="check"><input type="checkbox" name="weekly">Repeats every week</label>
-    <label class="until" hidden><span></span><input type="date" name="until"></label>${buttons("Save busy time")}`, async (d) => {
-    const allDay = !!d.allDay, weekly = !!d.weekly;
-    await api("busy_add", { label: d.label, date: d.date, allDay, weekly, start: d.start, end: d.end, until: allDay || weekly ? d.until : "", tz: TZ });
+    <label class="check stops"><input type="checkbox" name="stops"><span></span></label>
+    <label class="until">Last day<input type="date" name="until" min="${today()}"></label>${buttons("Save busy time")}`, async (d) => {
+    const allDay = !!d.allDay, weekly = !!d.weekly, stops = !!d.stops && (allDay || weekly);
+    if (stops && !d.until) throw new Error("Pick the last day, or untick that box.");
+    await api("busy_add", { label: d.label, date: d.date, allDay, weekly, start: d.start, end: d.end, until: stops ? d.until : "", tz: TZ });
     dlg.close(); await refresh(); toast("Saved", "The others just see that you're busy.");
   });
-  const f = $("form", dlg); f.addEventListener("input", () => { $(".times", f).hidden = f.allDay.checked; $(".times", f).style.display = f.allDay.checked ? "none" : ""; const u = $(".until", f); u.hidden = !(f.allDay.checked || f.weekly.checked); u.style.display = u.hidden ? "none" : ""; $("span", u).textContent = f.weekly.checked ? "Until (leave empty for always)" : "Last day (leave empty for one day)"; });
-  $(".until", f).style.display = "none";
+  // Safari shows today's date in an empty date box, so "Last day" only appears once someone asks for it.
+  const f = $("form", dlg), show = (q, on) => { $(q, f).style.display = on ? "" : "none"; };
+  const upd = () => { const can = f.allDay.checked || f.weekly.checked; show(".times", !f.allDay.checked); show(".stops", can); show(".until", can && f.stops.checked); $(".stops span", f).textContent = f.weekly.checked ? "Stops on a certain date" : "Lasts more than one day"; };
+  f.addEventListener("input", upd); upd();
 }
 function noForm(id) {
   const p = S.plans.find((x) => x.id === id);
@@ -700,7 +749,7 @@ const confirmBox = (h, p, ok, run) => ask(`<h2>${h}</h2><p>${p}</p>${buttons(ok)
 const toastBox = $("#toast"); let tt; function toast(title, body = "") { const t = toastBox; t.innerHTML = `<b>${esc(title)}</b>${esc(body)}`; if (dlg.open) dlg.append(t); else document.body.append(t); t.offsetWidth; t.classList.add("show"); clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), 4200); }
 
 /* ---------- taps ---------- */
-const itemOf = (v) => { const f = found.get(spot(ui.day)); return [...f.events, ...f.food, ...f.movies].find((e) => e.id === v); };
+const itemOf = (v) => { const f = found.get(spot(ui.day)); return [...f.events, ...(hood() && eats.get(hood())?.food || []), ...f.food, ...f.movies].find((e) => e.id === v); };
 const INVITE = "Join me on Fourleaf. It finds when we're all free, and nobody sees what's on your calendar.";
 const does = {
   tab(v) { ui.tab = v; ui.day = null; render(); scrollTo(0, 0); },
@@ -750,7 +799,7 @@ const does = {
   async nudge(v) { const r = await api("plan_nudge", { id: v }); toast("Nudged", r.reached ? "They just got a reminder." : "They don't have notifications on yet, so text them too."); },
   cancel(v) { confirmBox("Call it off?", "Everyone gets told, and it leaves the Plans tab.", "Call it off", () => api("plan_cancel", { id: v })); },
   booked(v) { ask(`<h2>It's booked</h2><label>Anything they need to know?<input name="note" maxlength="200" placeholder="Under my name, meet at 6:45" autocomplete="off"></label>${buttons("Tell everyone")}`, async (d) => { await api("plan_booked", { id: v, note: d.note }); dlg.close(); await refresh(); toast("Everyone knows it's booked"); }); },
-  busy() { busyForm(); }, async busydel(v) { await api("busy_delete", { id: v }); await refresh(); },
+  work() { workForm(); }, busy() { busyForm(); }, async busydel(v) { await api("busy_delete", { id: v }); await refresh(); },
   async ready() { await api("set_ready"); await refresh(); },
   async gstart() { const r = await api("google_start", { back: location.origin + location.pathname }); if (new URL(r.url).host === "accounts.google.com") location.href = r.url; },
   gstop() { confirmBox("Disconnect Google Calendar?", "Your busy times from Google disappear from the calendar.", "Disconnect", () => api("google_stop")); },
@@ -772,7 +821,7 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("[data-act]"); if (!b || b.disabled) return;
   try { b.dataset.act in does && await does[b.dataset.act](b.dataset.v); } catch (x) { toast("That didn't work", x.message); }
 });
-document.addEventListener("change", (e) => { const w = e.target.dataset?.price; if (!w) return; ui[w] = +e.target.value; store.set(w, e.target.value); render(); });
+document.addEventListener("change", (e) => { const w = e.target.dataset?.price; if (!w) return; if (w === "hood") { ui.hood = e.target.value; if (eats.get(ui.hood)?.error) eats.delete(ui.hood); } else ui[w] = +e.target.value; store.set(w, e.target.value); render(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ui.day && !dlg.open) does.closeday(); });
 
 /* ---------- getting in ---------- */
